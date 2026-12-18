@@ -252,7 +252,7 @@ button.ghost{background:transparent; color:var(--ink-dim); border:1px solid var(
   <div class="section">
     <div class="section-head">
       <h2>Done calls</h2>
-      <div class="filters"><input class="search" id="doneSearch" placeholder="Search name, ID or phone" oninput="renderDone()"><span id="doneFilters" class="filters"></span></div>
+      <div class="filters"><input class="search" id="doneSearch" placeholder="Search name, ID or phone" oninput="renderDone()"><span id="doneFilters" class="filters"></span><select id="doneMonth" class="search" style="width:auto;" onchange="S.doneMonth=this.value||null; renderDone();"></select><button class="primary" onclick="downloadDoneCSV()">Download CSV</button></div>
     </div>
     <div class="tbl-wrap"><div class="tbl-scroll" id="doneTable"></div></div>
   </div>
@@ -300,7 +300,7 @@ button.ghost{background:transparent; color:var(--ink-dim); border:1px solid var(
   <div class="section">
     <div class="section-head">
       <h2>Campaign leads</h2>
-      <div class="filters"><button class="primary" onclick="openAddCampaign('meta')">Add Meta campaign</button><button class="primary" onclick="openAddCampaign('jobhai')">Add Job Hai campaign</button></div>
+      <div class="filters"><button class="primary" onclick="openAddCampaign('meta')">Add Meta campaign</button><button class="primary" onclick="openAddCampaign('jobhai')">Add Job Hai campaign</button><button class="filter-btn" onclick="downloadCampaignsExcel()">Download all (Excel)</button></div>
     </div>
     <div id="campaignsBody"></div>
   </div>
@@ -2561,15 +2561,16 @@ function renderCampaignSummary() {
   const cps = (S.cm.ids || []).map(id => S.campaigns.find(c => c.id === id)).filter(Boolean);
   if (!cps.length) return closeCModal();
   const sub = cp => cp.kind === 'jobhai' ? `Job Hai, Passenger, sheet ${cp.tab_name || ''}, leads dated ${cp.parsed ? shortDate(cp.parsed.leadDate) : '-'}, added ${shortDate(istDateOf(cp.created_at))}` : `${cp.segment || ''} campaign, added ${shortDate(istDateOf(cp.created_at))}${cp.tab_name ? ', tab ' + cp.tab_name : ''}`;
+  const dl = `<div style="margin-bottom:12px;"><button class="primary" onclick="downloadCampaignsExcel(${JSON.stringify(cps.map(c => c.id)).replace(/"/g, "'")})">Download summary (Excel)</button></div>`;
   if (cps.length === 1) {
     document.getElementById('cTitle').textContent = cps[0].name;
     document.getElementById('cSub').textContent = sub(cps[0]);
-    document.getElementById('cBody').innerHTML = campaignSummaryHtml(cps[0]);
+    document.getElementById('cBody').innerHTML = dl + campaignSummaryHtml(cps[0]);
     renderCampLeadTable(cps[0].id);
   } else {
     document.getElementById('cTitle').textContent = `${cps.length} campaigns added`;
     document.getElementById('cSub').textContent = cps.map(c => c.name).join(', ');
-    document.getElementById('cBody').innerHTML = cps.map((cp, i) => `<div style="${i ? 'border-top:2px solid var(--ink); margin-top:20px; padding-top:14px;' : ''}"><h3 style="font-size:20px;">${esc(cp.name)}</h3><div class="modal-sub" style="margin-bottom:12px;">${esc(sub(cp))}</div>${campaignSummaryHtml(cp)}</div>`).join('');
+    document.getElementById('cBody').innerHTML = dl + cps.map((cp, i) => `<div style="${i ? 'border-top:2px solid var(--ink); margin-top:20px; padding-top:14px;' : ''}"><h3 style="font-size:20px;">${esc(cp.name)}</h3><div class="modal-sub" style="margin-bottom:12px;">${esc(sub(cp))}</div>${campaignSummaryHtml(cp)}</div>`).join('');
     cps.forEach(cp => renderCampLeadTable(cp.id));
   }
 }
@@ -2933,14 +2934,13 @@ function renderDone() {
     fb('c', null, 'All', 'doneCat') + fb('c', 'rent', 'Rent', 'doneCat') + fb('c', 'join', 'New joiner', 'doneCat') + fb('c', 'exit', 'Exit', 'doneCat') + fb('c', 'svc', 'Service', 'doneCat') + fb('c', 'lead', 'Instagram', 'doneCat') + fb('c', 'camp', 'Campaigns', 'doneCat') + fb('c', 'inc', 'Incoming', 'doneCat') +
     '<span style="width:10px;"></span>' + fb('p', null, 'All callers', 'doneCaller') + allCallers().map(c => fb('p', c, c, 'doneCaller')).join('');
 
-  let rows = all;
-  if (S.doneCat) rows = rows.filter(x => x.cat === S.doneCat);
-  if (S.doneCaller) rows = rows.filter(x => x.log.caller === S.doneCaller);
-  const dq = ((document.getElementById('doneSearch') || {}).value || '').trim().toLowerCase();
-  if (dq) rows = rows.filter(x => [x.name, x.driverId, x.log.phone, x.vehicle].some(v => String(v || '').toLowerCase().includes(dq)));
-  rows.sort((a, b) => Date.parse(b.log.created_at) - Date.parse(a.log.created_at));
+  const months = Array.from(new Set(all.map(x => istDateOf(x.log.created_at).slice(0, 7)))).sort().reverse();
+  if (S.doneMonth && !months.includes(S.doneMonth)) S.doneMonth = null;
+  document.getElementById('doneMonth').innerHTML = '<option value="">All months</option>' + months.map(m => `<option value="${m}" ${S.doneMonth === m ? 'selected' : ''}>${monthName(m)}</option>`).join('');
+  const rows = doneRowsFiltered(all);
+  S.doneShown = rows;
   const el = document.getElementById('doneTable');
-  if (!rows.length) { el.innerHTML = `<div class="empty">No done calls ${S.doneCat || S.doneCaller ? 'match this filter' : 'yet. Connected calls with a remark show up here'}.</div>`; return; }
+  if (!rows.length) { el.innerHTML = `<div class="empty">No done calls ${S.doneCat || S.doneCaller || S.doneMonth ? 'match this filter' : 'yet. Connected calls with a remark show up here'}.</div>`; return; }
   el.innerHTML = `<table><thead><tr><th>Driver</th><th>Call</th><th>Called</th><th>Status</th><th>Outcome / reason</th><th class="hide-sm">Comment</th><th>Result</th></tr></thead><tbody>` +
     rows.map(x => `<tr>
       <td><div class="driver-name">${esc(x.name)}</div><div class="driver-sub">${esc(x.driverId || '')}${x.hub ? ' · ' + esc(hubShort(x.hub)) : ''}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}</div></td>
@@ -2950,6 +2950,107 @@ function renderDone() {
       <td style="font-size:12.5px;">${esc([x.log.outcome, x.log.comeback_date ? 'on ' + shortDate(x.log.comeback_date) : null, x.log.reason].filter(Boolean).join(', ') || '-')}</td>
       <td class="hide-sm" style="font-size:12.5px; max-width:260px;">${esc(x.log.comment || '')}${x.attempts > 1 ? `<div class="driver-sub" style="margin-top:3px;">${x.attempts - 1} earlier ${x.attempts - 1 === 1 ? 'try' : 'tries'}: ${esc(earlierRemarks(x.key, x.log))}</div>` : ''}</td>
       <td>${resultBadge(x.result)}${/^(lead|camp|inc)$/.test(x.cat) ? `<div style="margin-top:4px;"><button class="filter-btn" style="padding:3px 9px; font-size:11px;" onclick="openStatus('${esc(String(x.key).split('|')[1].replace('ph:', ''))}', '${esc(String(x.name || '').replace(/'/g, ''))}')">Change status</button></div>` : ''}</td></tr>`).join('') + '</tbody></table>';
+}
+
+function monthName(ym) { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }); }
+function doneRowsFiltered(all) {
+  let rows = all;
+  if (S.doneCat) rows = rows.filter(x => x.cat === S.doneCat);
+  if (S.doneCaller) rows = rows.filter(x => x.log.caller === S.doneCaller);
+  if (S.doneMonth) rows = rows.filter(x => istDateOf(x.log.created_at).slice(0, 7) === S.doneMonth);
+  const dq = ((document.getElementById('doneSearch') || {}).value || '').trim().toLowerCase();
+  if (dq) rows = rows.filter(x => [x.name, x.driverId, x.log.phone, x.vehicle].some(v => String(v || '').toLowerCase().includes(dq)));
+  return rows.slice().sort((a, b) => Date.parse(b.log.created_at) - Date.parse(a.log.created_at));
+}
+
+// ---------- downloads ----------
+function saveFile(name, blob) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function csvCell(v) { const t = v === null || v === undefined ? '' : String(v); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }
+function istClock(iso) { return new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }); }
+const CAT_NAMES = { rent: 'Rent not paid', join: 'New joiner', exit: 'Exit notice', svc: 'Service feedback', lead: 'Instagram lead', camp: 'Campaign lead', inc: 'Incoming call' };
+function doneExportRows(rows) {
+  return rows.map(x => {
+    const pk = parseItemKey(x.key);
+    let detail = '';
+    if (x.cat === 'rent') detail = x.tier + '+ days';
+    else if (x.cat === 'join') detail = 'Day ' + x.tier;
+    else if (x.cat === 'svc') detail = x.vehicle || '';
+    else if (x.cat === 'camp') { const cp = S.campaigns.find(c => c.id === pk.anchor); detail = cp ? cp.name : ''; }
+    else if (x.cat === 'inc') { const inc = (S.incoming || []).find(i => i.uid === pk.anchor); detail = inc ? inc.source + (inc.missed ? ' (missed call)' : '') : ''; }
+    const earlier = S.logs.filter(l => l !== x.log && (l.item_keys || []).includes(x.key) && isRealCall(l) && Date.parse(l.created_at) < Date.parse(x.log.created_at))
+      .map(l => `${istDateOf(l.created_at)} ${l.call_status}${l.comment ? ': ' + l.comment : ''}`).join(' | ');
+    return {
+      'Done on': istDateOf(x.log.created_at), 'Time': istClock(x.log.created_at), 'Name': x.name || '', 'Kadam ID': x.driverId || '',
+      'Phone': x.log.phone || (pk.who.startsWith('ph:') ? pk.who.slice(3) : ''), 'Hub': x.hub ? hubShort(x.hub) : '',
+      'Call type': CAT_NAMES[x.cat] || x.cat, 'Detail': detail, 'Called by': x.log.caller || '', 'Tries': x.attempts,
+      'Status': x.log.call_status, 'Outcome': x.log.outcome || '', 'Date given': x.log.comeback_date || '', 'Issue / location / segment': x.log.reason || '',
+      'Remark': x.log.comment || '', 'Earlier tries': earlier, 'Result': x.result ? x.result.label : '',
+    };
+  });
+}
+function downloadDoneCSV() {
+  const rows = doneExportRows(S.doneShown || []);
+  if (!rows.length) { window.alert('Nothing to download with these filters.'); return; }
+  const head = Object.keys(rows[0]);
+  const csv = '\ufeff' + [head.map(csvCell).join(',')].concat(rows.map(r => head.map(h => csvCell(r[h])).join(','))).join('\r\n');
+  const parts = ['done-calls', S.doneMonth || 'all-months', S.doneCat ? CAT_NAMES[S.doneCat].toLowerCase().replace(/[^a-z]+/g, '-') : null, S.doneCaller ? S.doneCaller.toLowerCase() : null].filter(Boolean);
+  saveFile(parts.join('_') + '.csv', new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+}
+
+// Excel export of campaign summaries: a Summary sheet (one row per campaign) and a sheet of leads per campaign.
+let _xlsxLoading = null;
+function loadXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (!_xlsxLoading) _xlsxLoading = new Promise((res, rej) => {
+    const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    sc.onload = () => res(window.XLSX); sc.onerror = () => { _xlsxLoading = null; rej(new Error('Could not load the Excel library. Check the internet connection and try again.')); };
+    document.head.appendChild(sc);
+  });
+  return _xlsxLoading;
+}
+function campaignSummaryRow(cp) {
+  const base = { 'Campaign': cp.name, 'Source': cp.kind === 'jobhai' ? 'Job Hai' : 'Meta', 'Segment': cp.kind === 'jobhai' ? 'Passenger' : (cp.segment || ''), 'Tab / sheet': cp.tab_name || '', 'Added on': istDateOf(cp.created_at) };
+  if (!cp.parsed) return { ...base, 'Error': cp.error || 'Could not read the sheet' };
+  const st = campStatsFor(cp);
+  const row = { ...base, 'Rows in sheet': st.rows, 'Invalid numbers': st.invalid, 'Repeated in sheet': st.dupWithin, 'Already in earlier lists': st.dupPrevious,
+    'Already Kadam drivers': st.existing, 'New leads to call': st.callable, 'Fresh (not called)': st.fresh, 'Tried, not reached': st.tried, 'RNR': st.rnr,
+    'Connected': st.connected, 'Interested': st.interested, 'Converted (paid rent)': st.converted };
+  Object.entries(st.outcomes).forEach(([k, v]) => { row['Outcome: ' + k] = v; });
+  return row;
+}
+function campaignLeadExportRows(cp) {
+  if (!cp.parsed) return [];
+  const lab = Object.fromEntries(CL_STAGES.map(([k, l]) => [k, l]));
+  return campaignLeadRows(cp, ctx(), S.Q || buildQueue(ctx())).map(x => ({
+    'Name': x.name || '', 'Phone': x.phone, 'Lead date': x.leadDate || '', 'Stage': lab[x.stage] || x.stage, 'Detail': x.detail || '', 'Tries': x.tries,
+    'Assigned to': x.owner || '', 'Last call on': x.last ? istDateOf(x.last.created_at) : '', 'Last status': x.last ? x.last.call_status : '',
+    'Last outcome': x.lastConn ? (x.lastConn.outcome || '') : '', 'Hub location': x.location || '', 'Last remark': x.last ? (x.last.comment || '') : '',
+  }));
+}
+async function downloadCampaignsExcel(ids) {
+  let XLSX;
+  try { XLSX = await loadXLSX(); } catch (e) { window.alert(e.message); return; }
+  const cps = (ids ? ids.map(id => S.campaigns.find(c => c.id === id)) : S.campaigns.slice().reverse()).filter(Boolean);
+  if (!cps.length) { window.alert('No campaigns to download.'); return; }
+  const wb = XLSX.utils.book_new();
+  const fit = (ws, rows) => { const keys = Object.keys(rows[0] || {}); ws['!cols'] = keys.map(k => ({ wch: Math.min(50, Math.max(k.length, ...rows.map(r => String(r[k] === undefined ? '' : r[k]).length)) + 2) })); return ws; };
+  const sum = cps.map(campaignSummaryRow);
+  const keys = Array.from(new Set(sum.flatMap(r => Object.keys(r))));
+  XLSX.utils.book_append_sheet(wb, fit(XLSX.utils.json_to_sheet(sum, { header: keys }), sum), 'Summary');
+  const used = new Set(['Summary']);
+  cps.forEach(cp => {
+    const rows = campaignLeadExportRows(cp); if (!rows.length) return;
+    let nm = cp.name.replace(/[\[\]:*?\/\\]/g, ' ').slice(0, 31) || 'Campaign', i = 2;
+    while (used.has(nm)) nm = nm.slice(0, 28) + ' ' + i++;
+    used.add(nm);
+    XLSX.utils.book_append_sheet(wb, fit(XLSX.utils.json_to_sheet(rows), rows), nm);
+  });
+  const name = (cps.length === 1 ? 'campaign_' + cps[0].name : 'campaigns_summary') + '_' + S.today + '.xlsx';
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  saveFile(name, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
 
 // ---------- impact ----------
